@@ -32,3 +32,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: pnpm run checkTypes
+  windows-tooling:
+    name: Windows tooling
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Resolve a batch file on PATH from another directory
+        shell: pwsh
+        run: |
+          $bin = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/tool bin"
+          Set-Content -LiteralPath "$bin/lookup-probe.cmd" -Value '@type "%~dp0marker.txt"' -Encoding ascii
+          Set-Content -LiteralPath "$bin/marker.txt" -Value 'found' -Encoding ascii
+          $env:PATH = "$bin;$env:PATH"
+          @'
+          const assert = require('node:assert/strict');
+          const { createRequire } = require('node:module');
+          for (const parent of ['npm-run-all/package.json', 'eslint/package.json']) {
+            const spawn = createRequire(require.resolve(parent))('cross-spawn');
+            const result = spawn.sync('lookup-probe', [], { encoding: 'utf8' });
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(result.stdout.trim(), 'found');
+            assert.equal(spawn.sync('missing-lookup-probe').error.code, 'ENOENT');
+          }
+          '@ | node
+      - run: pnpm exec run-s build:lib
+      - run: pnpm exec eslint --env-info
+      - run: pnpm exec changeset status --since=HEAD
